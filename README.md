@@ -1,5 +1,7 @@
 # The Goonies App
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/goodmanbcn)
+
 Instalador y gestor de contenido para Nintendo Switch, desarrollado para la comunidad Switch ES — The Goonies OS.
 ---
 Únete a nuestra comunidad en https://t.me/+WWoAIRB3xjAwYTM0
