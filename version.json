@@ -1,0 +1,17 @@
+{
+  "tag_name": "v3.0.3",
+  "name": "The Goonies APP v3.0.3",
+  "draft": false,
+  "prerelease": false,
+  "body": "The Goonies APP v3.0.3\n\n- Mejoras en el instalador de Ports: monitor de velocidad en tiempo real con gráfica y ETA, indicador claro de fase actual sin falso aviso de error, reconexión automática ante microcortes de Wi-Fi/DNS (IPv4) y puntos de control por partes para reanudar sin repetir partes ya extraídas.\n- Aceleración del +31% en la velocidad de instalación de paquetes NSZ/NCZ mediante procesamiento en paralelo y doble búfer (WriteBehind).\n- Protección contra borrado de juegos al cancelar o fallar una reinstalación (exclusión de NCAs existentes del rollback).\n- Blindaje de seguridad en cabeceras HFS0 de archivos XCI contra desbordamiento de enteros.\n- Corrección de condiciones de carrera y estabilidad en cancelación de diálogos de Borealis.\n- Verificación estricta de hash SHA-1 en piezas torrent antes de emitir anuncio HAVE.\n- Búsqueda acotada y segura de URLs de trackers en archivos .torrent.",
+  "assets": [
+    {
+      "name": "TheGooniesInstaller.nro",
+      "browser_download_url": "https://github.com/GoodmanBCN10/The-Goonies-APP/releases/download/v3.0.3/TheGooniesInstaller.nro"
+    },
+    {
+      "name": "TheGooniesInstaller.nro.sha256",
+      "browser_download_url": "https://github.com/GoodmanBCN10/The-Goonies-APP/releases/download/v3.0.3/TheGooniesInstaller.nro.sha256"
+    }
+  ]
+}
