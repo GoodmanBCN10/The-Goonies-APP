@@ -1,4 +1,6 @@
 #include "install_backend.hpp"
+#include "nexus_usb_client.hpp"
+#include "write_behind.hpp"
 
 #ifdef __SWITCH__
 
@@ -75,12 +77,13 @@ constexpr const char* TempRoot = "sdmc:/switch/thegoonies/install-temp";
 // no path changes; only the storage id, the record storage id, and the
 // telemetry `target=` string differ.
 NcmStorageId ncmStorageId(InstallStorageTarget target) {
-    return target == InstallStorageTarget::Nand ? NcmStorageId_BuiltInUser
-                                                : NcmStorageId_SdCard;
+    if (target == InstallStorageTarget::Nand) return NcmStorageId_BuiltInUser;
+    return NcmStorageId_SdCard;
 }
 
 const char* targetName(InstallStorageTarget target) {
     if (target == InstallStorageTarget::Nand) return "nand";
+    if (target == InstallStorageTarget::Usb) return "usb";
     return "sd";
 }
 
@@ -408,9 +411,27 @@ public:
             return false;
         }
 
-        Result rc = ncmOpenContentStorage(&storage_, storageId_);
-        if (R_SUCCEEDED(rc))
-            rc = ncmOpenContentMetaDatabase(&database_, storageId_);
+        Result rc = 0;
+        if (target_ == InstallStorageTarget::Usb) {
+            if (!NexusUsbClient::instance().isSupported()) {
+                error_ = "Nexus USB not supported by firmware.";
+                return false;
+            }
+            NexusUsbStatus status = {};
+            if (!NexusUsbClient::instance().queryStatus(status) || !status.isAvailable()) {
+                error_ = "External USB storage drive is not connected or not ready.";
+                return false;
+            }
+            usbGeneration_ = status.generation;
+            rc = NexusUsbClient::instance().openPinnedContentStorage(usbGeneration_, &storage_);
+            if (R_SUCCEEDED(rc)) {
+                rc = ncmOpenContentMetaDatabase(&database_, NcmStorageId_SdCard);
+            }
+        } else {
+            rc = ncmOpenContentStorage(&storage_, storageId_);
+            if (R_SUCCEEDED(rc))
+                rc = ncmOpenContentMetaDatabase(&database_, storageId_);
+        }
         if (R_FAILED(rc)) {
             errorResult("Unable to open content storage", rc);
             closeServices();
@@ -486,7 +507,16 @@ public:
         current_->existing = exists;
         if (!exists) {
             s64 freeSpace = 0;
-            rc = ncmContentStorageGetFreeSpaceSize(&storage_, &freeSpace);
+            if (target_ == InstallStorageTarget::Usb) {
+                uint64_t ufree = 0, utotal = 0;
+                if (NexusUsbClient::instance().getSpace(usbGeneration_, ufree, utotal)) {
+                    freeSpace = static_cast<s64>(ufree);
+                } else {
+                    rc = ncmContentStorageGetFreeSpaceSize(&storage_, &freeSpace);
+                }
+            } else {
+                rc = ncmContentStorageGetFreeSpaceSize(&storage_, &freeSpace);
+            }
             if (R_FAILED(rc)) {
                 errorResult("Unable to query free content space", rc);
                 return false;
@@ -497,8 +527,10 @@ public:
                 fmt_bytes(required, sizeof(required), size);
                 fmt_bytes(available, sizeof(available),
                           freeSpace > 0 ? static_cast<uint64_t>(freeSpace) : 0);
-                const char* where = storageId_ == NcmStorageId_BuiltInUser
-                                        ? "system memory" : "SD card";
+                const char* where = target_ == InstallStorageTarget::Usb
+                                        ? "USB storage"
+                                        : (storageId_ == NcmStorageId_BuiltInUser
+                                            ? "system memory" : "SD card");
                 error_ = std::string("Not enough ") + where + " space for " +
                          current_->name + ": need " + required + ", free " +
                          available + ".";
@@ -517,6 +549,18 @@ public:
                 errorResult("Unable to create content placeholder", rc);
                 return false;
             }
+
+            // WriteBehind pipelining for placeholder writes
+            writeBehind_ = std::make_unique<WriteBehind>(
+                [this, ph = current_->placeholder](uint64_t off, const uint8_t* d, size_t sz) -> bool {
+                    Result wrc = ncmContentStorageWritePlaceHolder(&storage_, &ph, off, d, sz);
+                    return R_SUCCEEDED(wrc);
+                },
+                4 * 1024 * 1024
+            );
+            writeBehindBuf_ = nullptr;
+            writeBehindBufOffset_ = 0;
+            writeBehindBufFilled_ = 0;
         }
         sha256ContextCreate(&sha_);
         hashActive_ = true;
@@ -557,15 +601,47 @@ public:
         bool track = telemetry_enabled();
         uint64_t ncmUs = 0;
         if (!current_->existing) {
-            uint64_t ncmStartedUs = track ? now_us() : 0;
-            Result rc = ncmContentStorageWritePlaceHolder(
-                &storage_, &current_->placeholder, current_->written,
-                data, size);
-            if (ncmStartedUs)
-                ncmUs = now_us() - ncmStartedUs;
-            if (R_FAILED(rc)) {
-                errorResult("Unable to write content placeholder", rc);
-                return false;
+            if (writeBehind_) {
+                if (writeBehind_->hasFailed()) {
+                    error_ = "WriteBehind placeholder write failed.";
+                    return false;
+                }
+                const size_t kBufSize = writeBehind_->bufferSize();
+                size_t srcOff = 0;
+                while (srcOff < size) {
+                    if (!writeBehindBuf_) {
+                        writeBehindBuf_ = writeBehind_->acquire();
+                        if (!writeBehindBuf_) {
+                            error_ = "WriteBehind failed to acquire write buffer.";
+                            return false;
+                        }
+                        writeBehindBufOffset_ = current_->written + srcOff;
+                        writeBehindBufFilled_ = 0;
+                    }
+                    size_t toCopy = std::min(size - srcOff, kBufSize - writeBehindBufFilled_);
+                    std::memcpy(writeBehindBuf_ + writeBehindBufFilled_, data + srcOff, toCopy);
+                    writeBehindBufFilled_ += toCopy;
+                    srcOff += toCopy;
+                    if (writeBehindBufFilled_ == kBufSize) {
+                        if (!writeBehind_->submit(writeBehindBuf_, writeBehindBufOffset_, writeBehindBufFilled_)) {
+                            error_ = "WriteBehind failed to submit buffer.";
+                            return false;
+                        }
+                        writeBehindBuf_ = nullptr;
+                        writeBehindBufFilled_ = 0;
+                    }
+                }
+            } else {
+                uint64_t ncmStartedUs = track ? now_us() : 0;
+                Result rc = ncmContentStorageWritePlaceHolder(
+                    &storage_, &current_->placeholder, current_->written,
+                    data, size);
+                if (ncmStartedUs)
+                    ncmUs = now_us() - ncmStartedUs;
+                if (R_FAILED(rc)) {
+                    errorResult("Unable to write content placeholder", rc);
+                    return false;
+                }
             }
         }
         uint64_t shaStartedUs = track ? now_us() : 0;
@@ -626,6 +702,24 @@ public:
         if (!current_) {
             currentName_.clear();
             return true;
+        }
+        if (writeBehind_) {
+            if (writeBehindBuf_ && writeBehindBufFilled_ > 0) {
+                if (!writeBehind_->submit(writeBehindBuf_, writeBehindBufOffset_, writeBehindBufFilled_)) {
+                    error_ = "WriteBehind: submit failed on endFile.";
+                    writeBehindBuf_ = nullptr;
+                    writeBehind_.reset();
+                    return false;
+                }
+                writeBehindBuf_ = nullptr;
+                writeBehindBufFilled_ = 0;
+            }
+            if (!writeBehind_->finish()) {
+                error_ = "WriteBehind: placeholder write failed during flush.";
+                writeBehind_.reset();
+                return false;
+            }
+            writeBehind_.reset();
         }
         if (current_->written != current_->size) {
             error_ = "NCA file is truncated.";
@@ -710,6 +804,12 @@ public:
                 }
             } else {
                 metaContent->registered = true;
+            }
+            if (target_ == InstallStorageTarget::Usb && metaContent->registered) {
+                s64 meta_size = 0;
+                if (R_SUCCEEDED(ncmContentStorageGetSizeFromContentId(&storage_, &meta_size, &metaContent->id)) && meta_size > 0) {
+                    NexusUsbClient::instance().ensureContentRegistered(usbGeneration_, metaContent->id, meta_size);
+                }
             }
         }
         ParsedMeta meta;
@@ -897,6 +997,12 @@ public:
             } else {
                 content.registered = true;
             }
+            if (target_ == InstallStorageTarget::Usb && content.registered) {
+                s64 content_size = 0;
+                if (R_SUCCEEDED(ncmContentStorageGetSizeFromContentId(&storage_, &content_size, &content.id)) && content_size > 0) {
+                    NexusUsbClient::instance().ensureContentRegistered(usbGeneration_, content.id, content_size);
+                }
+            }
         }
 
         // Delta ids from the CNMT that never showed up as a streamed content
@@ -1005,6 +1111,11 @@ public:
         if (key.type == NcmContentMetaType_Patch || key.version > 0) {
             nsextPushLaunchVersion(appId, key.version);
         }
+        Result cacheRc = nsextInvalidateApplicationControlCache(appId);
+        if (R_FAILED(cacheRc)) {
+            log_msg("[install] nsextInvalidateApplicationControlCache(%016llx) failed (0x%x)\n",
+                    static_cast<unsigned long long>(appId), cacheRc);
+        }
         applicationRecordTouched_ = true;
 
         if (!ticket_.empty()) {
@@ -1019,6 +1130,17 @@ public:
                                     certificate_.data(), certificate_.size());
                 if (R_FAILED(rc)) {
                     log_msg("[install] esImportTicket failed (0x%x)\n", rc);
+                }
+            }
+            if (target_ == InstallStorageTarget::Usb) {
+                uint64_t tid = appId;
+                if (tid == 0 && ticket_.size() >= 0x2A8) {
+                    for (int b = 0; b < 8; b++) {
+                        tid = (tid << 8) | ticket_[0x2A0 + b];
+                    }
+                }
+                if (tid != 0) {
+                    NexusUsbClient::instance().saveTicketBackup(tid, ticket_.data(), ticket_.size());
                 }
             }
         }
@@ -1057,11 +1179,16 @@ public:
                 ncmContentMetaDatabaseCommit(&database_);
             }
             for (auto& content : contents_) {
-                if (content.registered)
-                    ncmContentStorageDelete(&storage_, &content.id);
-                else if (!content.existing && content.size)
+                if (content.registered) {
+                    if (!content.existing) {
+                        ncmContentStorageDelete(&storage_, &content.id);
+                    } else {
+                        log_msg("[install] content %s was pre-existing, keeping out of rollback\n", content.name.c_str());
+                    }
+                } else if (!content.existing && content.size) {
                     ncmContentStorageDeletePlaceHolder(
                         &storage_, &content.placeholder);
+                }
             }
         }
         closeServices();
@@ -1226,9 +1353,27 @@ public:
             return false;
         }
 
-        Result rc = ncmOpenContentStorage(&storage_, storageId_);
-        if (R_SUCCEEDED(rc))
-            rc = ncmOpenContentMetaDatabase(&database_, storageId_);
+        Result rc = 0;
+        if (target_ == InstallStorageTarget::Usb) {
+            if (!NexusUsbClient::instance().isSupported()) {
+                error_ = "Nexus USB not supported by firmware.";
+                return false;
+            }
+            NexusUsbStatus status = {};
+            if (!NexusUsbClient::instance().queryStatus(status) || !status.isAvailable()) {
+                error_ = "External USB storage drive is not connected or not ready.";
+                return false;
+            }
+            usbGeneration_ = status.generation;
+            rc = NexusUsbClient::instance().openPinnedContentStorage(usbGeneration_, &storage_);
+            if (R_SUCCEEDED(rc)) {
+                rc = ncmOpenContentMetaDatabase(&database_, NcmStorageId_SdCard);
+            }
+        } else {
+            rc = ncmOpenContentStorage(&storage_, storageId_);
+            if (R_SUCCEEDED(rc))
+                rc = ncmOpenContentMetaDatabase(&database_, storageId_);
+        }
         if (R_FAILED(rc)) {
             errorResult("Unable to open content storage", rc);
             closeServices();
@@ -1443,6 +1588,15 @@ private:
 
     void finishSuccess() {
         closeServices();
+        if (writeBehind_) {
+            if (writeBehindBuf_) {
+                writeBehind_->release(writeBehindBuf_);
+                writeBehindBuf_ = nullptr;
+            }
+            writeBehind_.reset();
+        }
+        writeBehindBufOffset_ = 0;
+        writeBehindBufFilled_ = 0;
         removeTree(tempDirectory_);
         active_ = false;
         tempDirectory_.clear();
@@ -1456,6 +1610,16 @@ private:
     }
 
     void resetState() {
+        if (writeBehind_) {
+            if (writeBehindBuf_) {
+                writeBehind_->release(writeBehindBuf_);
+                writeBehindBuf_ = nullptr;
+            }
+            writeBehind_.reset();
+        }
+        writeBehindBufOffset_ = 0;
+        writeBehindBufFilled_ = 0;
+        usbGeneration_ = 0;
         active_ = false;
         current_ = nullptr;
         contents_.clear();
@@ -1526,6 +1690,11 @@ private:
     bool hashActive_ = false;
     bool metaCommitted_ = false;
     bool applicationRecordTouched_ = false;
+    uint64_t usbGeneration_ = 0;
+    std::unique_ptr<WriteBehind> writeBehind_;
+    uint8_t* writeBehindBuf_ = nullptr;
+    uint64_t writeBehindBufOffset_ = 0;
+    size_t writeBehindBufFilled_ = 0;
 };
 
 } // namespace
