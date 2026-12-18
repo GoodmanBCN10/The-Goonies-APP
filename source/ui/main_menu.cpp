@@ -28,7 +28,7 @@ namespace goonies {
 namespace {
 
 #ifndef THEGOONIES_VERSION
-#define THEGOONIES_VERSION "v3.0.2"
+#define THEGOONIES_VERSION "v3.0.4"
 #endif
 
 // Modern interactive row button for submenus with glowing focus borders
@@ -711,7 +711,8 @@ MainMenu::MainMenu(goonies::DownloadManager* manager, goonies::CatalogService* c
                     brls::Dialog* dialog = new brls::Dialog(
                         t(esText.c_str(), enText.c_str())
                     );
-                    dialog->addButton(t("Actualizar", "Update", "Atualizar"), [this, release]() {
+                    auto closedFlag = std::make_shared<std::atomic<bool>>(false);
+                    dialog->addButton(t("Actualizar", "Update", "Atualizar"), [this, release, closedFlag]() {
                         brls::Label* progressLabel = new brls::Label();
                         progressLabel->setText(t("Descargando...", "Downloading...", "Baixando..."));
                         progressLabel->setFontSize(22);
@@ -725,15 +726,18 @@ MainMenu::MainMenu(goonies::DownloadManager* manager, goonies::CatalogService* c
                         brls::Dialog* downloadDialog = new brls::Dialog(pContent);
                         downloadDialog->setCancelable(false);
                         
-                        updater_->onInstallProgress([progressLabel](uint64_t received, uint64_t total) {
-                            const int percent = static_cast<int>((received * 100) / total);
-                            brls::sync([progressLabel, percent] {
+                        updater_->onInstallProgress([progressLabel, closedFlag](uint64_t received, uint64_t total) {
+                            if (closedFlag->load()) return;
+                            const int percent = total > 0 ? static_cast<int>((received * 100) / total) : 0;
+                            brls::sync([progressLabel, closedFlag, percent] {
+                                if (closedFlag->load()) return;
                                 progressLabel->setText("Downloading... " + std::to_string(percent) + "%");
                             });
                         });
                         
-                        updater_->installAsync(release, [this, downloadDialog](bool installed, std::string error) {
-                            brls::sync([this, downloadDialog, installed, error = std::move(error)] {
+                        updater_->installAsync(release, [this, downloadDialog, closedFlag](bool installed, std::string error) {
+                            brls::sync([this, downloadDialog, closedFlag, installed, error = std::move(error)] {
+                                if (closedFlag->exchange(true)) return;
                                 downloadDialog->close([this, installed, error]() {
                                     if (!installed) {
                                         brls::Application::notify(t("Error al instalar: ", "Installation error: ", "Erro ao instalar:") + error);
@@ -754,7 +758,9 @@ MainMenu::MainMenu(goonies::DownloadManager* manager, goonies::CatalogService* c
                         
                         downloadDialog->open();
                     });
-                    dialog->addButton(t("Cancelar", "Cancel", "Cancelar"), []() {});
+                    dialog->addButton(t("Cancelar", "Cancel", "Cancelar"), [closedFlag]() {
+                        closedFlag->store(true);
+                    });
                     dialog->open();
                 });
             }
