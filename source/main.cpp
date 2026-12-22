@@ -88,9 +88,12 @@ using namespace goonies::ui;
 
 int main(int argc, char* argv[]) {
     std::string nroPath = "sdmc:/switch/thegoonies/TheGooniesInstaller.nro";
-    if (argc > 0 && argv != nullptr) {
-        if (argv[0] != nullptr && std::string(argv[0]).find("sdmc:/") == 0) {
-            nroPath = argv[0];
+    if (argc > 0 && argv != nullptr && argv[0] != nullptr) {
+        std::string arg0 = argv[0];
+        if (arg0.find("sdmc:/") == 0) {
+            nroPath = arg0;
+        } else if (!arg0.empty() && arg0.front() == '/') {
+            nroPath = "sdmc:" + arg0;
         }
     }
     
@@ -99,17 +102,27 @@ int main(int argc, char* argv[]) {
     std::string originalPath = "";
     
     for (int i = 0; i < argc; ++i) {
+        if (argv[i] == nullptr) continue;
         std::string arg = argv[i];
         if (arg.find("--finish-update") != std::string::npos) {
             isUpdateLaunch = true;
-            // Target path is either the next argument, or part of this one if badly parsed
-            if (i + 1 < argc) {
-                originalPath = argv[i + 1];
-            } else if (argc == 2 && i == 0) {
-                 // In case argv[0] is --finish-update and argv[1] is target
-                 originalPath = argv[1];
+            for (int j = i + 1; j < argc; ++j) {
+                if (argv[j] == nullptr) continue;
+                if (!originalPath.empty()) originalPath += " ";
+                originalPath += argv[j];
             }
             break;
+        }
+    }
+
+    // Fallback: if launched directly as *.nro.update (even if hbloader dropped/split args),
+    // derive originalPath by stripping ".update".
+    const std::string updateSuffix = ".update";
+    if (nroPath.size() > updateSuffix.size() &&
+        nroPath.compare(nroPath.size() - updateSuffix.size(), updateSuffix.size(), updateSuffix) == 0) {
+        isUpdateLaunch = true;
+        if (originalPath.empty()) {
+            originalPath = nroPath.substr(0, nroPath.size() - updateSuffix.size());
         }
     }
     
@@ -340,14 +353,14 @@ int main(int argc, char* argv[]) {
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
         writeLog("createWindow OK");
 
-        // 3. Initialize Sockets with expanded pool (~13 MB, matching TorrentShopNX 2.18)
-        // Eliminates ENOBUFS errors when downloading via torrent / curl with many peers
+        // 3. Initialize Sockets with expanded pool (~13 MB) and 1 MB initial RX window
+        // Eliminates ENOBUFS errors and accelerates multi-connection curl transfers
 #ifdef __SWITCH__
         SocketInitConfig cfg = *(socketGetDefaultInitConfig());
         cfg.num_bsd_sessions = 16;
         cfg.sb_efficiency = 8;
-        cfg.tcp_tx_buf_size = 0x8000;         // 32 KB
-        cfg.tcp_rx_buf_size = 0x10000;        // 64 KB
+        cfg.tcp_tx_buf_size = 0x10000;        // 64 KB
+        cfg.tcp_rx_buf_size = 0x100000;       // 1 MB initial RX window
         cfg.tcp_tx_buf_max_size = 0x40000;    // 256 KB
         cfg.tcp_rx_buf_max_size = 0x180000;   // 1.5 MB
         cfg.udp_rx_buf_size = 0x8000;         // 32 KB

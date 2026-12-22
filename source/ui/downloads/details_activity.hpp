@@ -387,6 +387,12 @@ private:
                     std::to_string(task->packageCount));
             }
             currentPackage_->setText(task->currentPackage);
+        } else if (task->isPort && !task->currentPackage.empty()) {
+            package_->setText(task->currentPackage);
+            currentPackage_->setText(
+                task->totalBytes > 0
+                    ? (formatBytes(task->completedBytes) + " / " + formatBytes(task->totalBytes))
+                    : "");
         } else {
             package_->setText("");
             currentPackage_->setText("");
@@ -402,17 +408,30 @@ private:
         } else {
             installSpeedItem_->setVisibility(brls::Visibility::GONE);
         }
-        peers_->setText(std::string(t("Conexiones (Peers): ", "Peers: ", "Conexões: ")) + std::to_string(task->peers) +
-                        "   DHT: " + std::to_string(task->dhtGood) + t(" activos", " active", " ativos"));
-        pieces_->setText(std::string(t("Bloques verificados: ", "Verified pieces: ", "Blocos verificados: ")) + std::to_string(task->piecesDone) + " / " +
-                         std::to_string(task->piecesTotal));
-        path_->setText(std::string(t("Destino: ", "Target: ", "Destino: ")) + task->dataPath);
-        if (task->status == DownloadStatus::Checking) {
-            error_->setText(task->error);
-            error_->setTextColor(theme::accent());
+        if (task->isPort) {
+            peers_->setText(t("Fuente: Descarga directa (Catálogo Ports)",
+                              "Source: Direct download (Ports Catalog)",
+                              "Fonte: Download direto (Catálogo Ports)"));
+            pieces_->setVisibility(brls::Visibility::GONE);
+            path_->setText(std::string(t("Destino: ", "Target: ", "Destino: ")) + "sdmc:/switch/");
         } else {
+            peers_->setText(std::string(t("Conexiones (Peers): ", "Peers: ", "Conexões: ")) + std::to_string(task->peers) +
+                            "   DHT: " + std::to_string(task->dhtGood) + t(" activos", " active", " ativos"));
+            pieces_->setVisibility(brls::Visibility::VISIBLE);
+            pieces_->setText(std::string(t("Bloques verificados: ", "Verified pieces: ", "Blocos verificados: ")) + std::to_string(task->piecesDone) + " / " +
+                             std::to_string(task->piecesTotal));
+            path_->setText(std::string(t("Destino: ", "Target: ", "Destino: ")) + task->dataPath);
+        }
+
+        if (task->status == DownloadStatus::Error) {
             error_->setText(task->error.empty() ? "" : std::string(t("Error: ", "Error: ", "Erro: ")) + task->error);
             error_->setTextColor(theme::error());
+        } else if (task->status == DownloadStatus::Checking || (task->isPort && !task->error.empty())) {
+            std::string stagePrefix = task->isPort ? std::string(t("Fase actual: ", "Current stage: ", "Fase atual: ")) : "";
+            error_->setText(stagePrefix + task->error);
+            error_->setTextColor(theme::accent());
+        } else {
+            error_->setText("");
         }
 
         updateButtons(*task);

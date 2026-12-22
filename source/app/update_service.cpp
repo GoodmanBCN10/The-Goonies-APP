@@ -254,14 +254,20 @@ bool trustedAssetUrl(const std::string& url) {
                        kReleaseAssetPrefix) == 0;
 }
 
-bool parseVersion(const std::string& text, std::array<uint64_t, 3>& version) {
+bool parseVersion(const std::string& text, std::array<uint64_t, 4>& version) {
     version.fill(0);
     std::string value = text;
     if (!value.empty() && (value.front() == 'v' || value.front() == 'V'))
         value.erase(value.begin());
+    bool isStable = true;
+    size_t dashPos = value.find('-');
+    if (dashPos != std::string::npos) {
+        isStable = false;
+        value.erase(dashPos);
+    }
     size_t start = 0;
     size_t index = 0;
-    while (start < value.size() && index < version.size()) {
+    while (start < value.size() && index < 3) {
         size_t end = value.find('.', start);
         const std::string part = (end == std::string::npos) ? value.substr(start) : value.substr(start, end - start);
         if (part.empty() || !std::all_of(part.begin(), part.end(), [](unsigned char c) { return std::isdigit(c); }))
@@ -275,6 +281,7 @@ bool parseVersion(const std::string& text, std::array<uint64_t, 3>& version) {
             break;
         start = end + 1;
     }
+    version[3] = isStable ? 1ULL : 0ULL;
     return index >= 2;
 }
 
@@ -379,8 +386,8 @@ UpdateService::~UpdateService() {
 
 bool UpdateService::isNewerVersion(const std::string& candidate,
                                    const std::string& current) {
-    std::array<uint64_t, 3> candidateParts{};
-    std::array<uint64_t, 3> currentParts{};
+    std::array<uint64_t, 4> candidateParts{};
+    std::array<uint64_t, 4> currentParts{};
     return parseVersion(candidate, candidateParts) &&
            parseVersion(current, currentParts) && candidateParts > currentParts;
 }

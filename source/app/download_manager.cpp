@@ -2082,19 +2082,88 @@ void DownloadManager::workerMain() {
         }
         
         if (isPort) {
-            auto progressCb = [this, activeId](const std::string& stage, uint64_t dlnow, uint64_t dltotal) {
+            uint64_t lastSpeedSampleMs = now_ms();
+            uint64_t lastSpeedSampleBytes = 0;
+            auto progressCb = [this, activeId, &lastSpeedSampleMs, &lastSpeedSampleBytes](const std::string& stage, uint64_t dlnow, uint64_t dltotal) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (DownloadTask* task = findLocked(activeId)) {
                     if (task->status != DownloadStatus::Removing && task->status != DownloadStatus::Paused) {
-                        if (stage.find("Extrayendo") != std::string::npos || stage.find("Finalizando") != std::string::npos) {
+                        if (stage.find("Error:") == 0) {
+                            std::string cleanErr = stage.substr(6);
+                            while (!cleanErr.empty() && cleanErr.front() == ' ') cleanErr.erase(cleanErr.begin());
+                            task->error = cleanErr;
+                            task->speedBytesPerSecond = 0;
+                        } else if (stage.rfind("__BGDL__", 0) == 0) {
+                            // Live background prefetch progress while the previous part extracts!
+                            std::string cleanStage = stage.substr(8);
+                            uint64_t nowMs = now_ms();
+                            if (cleanStage.find("Reconectando") != std::string::npos ||
+                                cleanStage.find("Conectando") != std::string::npos ||
+                                cleanStage.find("lista") != std::string::npos) {
+                                task->speedBytesPerSecond = 0;
+                                lastSpeedSampleBytes = dlnow;
+                                lastSpeedSampleMs = nowMs;
+                            } else if (dlnow < lastSpeedSampleBytes || (lastSpeedSampleBytes == 0 && dlnow > 2 * 1024 * 1024)) {
+                                lastSpeedSampleBytes = dlnow;
+                                lastSpeedSampleMs = nowMs;
+                            } else {
+                                uint64_t elapsedMs = nowMs > lastSpeedSampleMs ? (nowMs - lastSpeedSampleMs) : 0;
+                                if (elapsedMs >= 450) {
+                                    uint64_t instSpeed = ((dlnow - lastSpeedSampleBytes) * 1000ULL) / elapsedMs;
+                                    if (task->speedBytesPerSecond == 0) {
+                                        task->speedBytesPerSecond = instSpeed;
+                                    } else {
+                                        task->speedBytesPerSecond = (task->speedBytesPerSecond * 6 + instSpeed * 4) / 10;
+                                    }
+                                    lastSpeedSampleBytes = dlnow;
+                                    lastSpeedSampleMs = nowMs;
+                                }
+                            }
+                            task->completedBytes = dlnow;
+                            task->totalBytes = dltotal;
+                            task->currentPackage = cleanStage;
+                        } else if (stage.find("Extrayendo") != std::string::npos ||
+                                   stage.find("Preparando") != std::string::npos ||
+                                   stage.find("Instalando") != std::string::npos ||
+                                   stage.find("Finalizando") != std::string::npos) {
                             task->status = DownloadStatus::Installing;
+                            task->error = stage;
                             task->packagesInstalled = static_cast<uint32_t>(dlnow);
                             task->packageCount = static_cast<uint32_t>(dltotal);
                             task->installedBytes = dlnow;
                             task->installTotalBytes = dltotal;
+                            if (stage.find("(+ P") == std::string::npos) {
+                                task->speedBytesPerSecond = 0;
+                                task->currentPackage.clear();
+                                lastSpeedSampleBytes = 0;
+                                lastSpeedSampleMs = now_ms();
+                            }
                         } else {
                             task->status = DownloadStatus::Downloading;
                             task->error = stage;
+                            task->currentPackage.clear();
+                            uint64_t nowMs = now_ms();
+                            if (stage.find("Reconectando") != std::string::npos) {
+                                task->speedBytesPerSecond = 0;
+                                lastSpeedSampleBytes = dlnow;
+                                lastSpeedSampleMs = nowMs;
+                            } else if (dlnow < lastSpeedSampleBytes || (lastSpeedSampleBytes == 0 && dlnow > 2 * 1024 * 1024)) {
+                                // New multi-part ZIP started or resumed from existing offset on disk
+                                lastSpeedSampleBytes = dlnow;
+                                lastSpeedSampleMs = nowMs;
+                            } else {
+                                uint64_t elapsedMs = nowMs > lastSpeedSampleMs ? (nowMs - lastSpeedSampleMs) : 0;
+                                if (elapsedMs >= 450) {
+                                    uint64_t instSpeed = ((dlnow - lastSpeedSampleBytes) * 1000ULL) / elapsedMs;
+                                    if (task->speedBytesPerSecond == 0) {
+                                        task->speedBytesPerSecond = instSpeed;
+                                    } else {
+                                        task->speedBytesPerSecond = (task->speedBytesPerSecond * 6 + instSpeed * 4) / 10;
+                                    }
+                                    lastSpeedSampleBytes = dlnow;
+                                    lastSpeedSampleMs = nowMs;
+                                }
+                            }
                             task->completedBytes = dlnow;
                             task->totalBytes = dltotal;
                         }
@@ -2111,6 +2180,7 @@ void DownloadManager::workerMain() {
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (DownloadTask* task = findLocked(activeId)) {
+                    task->speedBytesPerSecond = 0;
                     if (success) {
                         task->status = DownloadStatus::Installed;
                         task->error = ""; // Clear any error
@@ -2120,7 +2190,9 @@ void DownloadManager::workerMain() {
                         removeLocked(activeId, deleteData, removeError);
                     } else if (!cancelActiveTask_.load() && task->status != DownloadStatus::Queued && task->status != DownloadStatus::Paused) {
                         task->status = DownloadStatus::Error;
-                        if (task->error.find("Error:") == std::string::npos) task->error = "Fallo en la descarga o extracción.";
+                        if (task->error.empty() || task->error.find("Descargando") != std::string::npos || task->error.find("Extrayendo") != std::string::npos) {
+                            task->error = "Fallo en la descarga o extracción.";
+                        }
                     }
                     std::string ignored;
                     saveLocked(ignored);
