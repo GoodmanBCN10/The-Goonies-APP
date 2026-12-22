@@ -28,7 +28,7 @@ namespace goonies {
 namespace {
 
 #ifndef THEGOONIES_VERSION
-#define THEGOONIES_VERSION "v3.0.4"
+#define THEGOONIES_VERSION "v3.0.5"
 #endif
 
 // Modern interactive row button for submenus with glowing focus borders
@@ -745,10 +745,18 @@ MainMenu::MainMenu(goonies::DownloadManager* manager, goonies::CatalogService* c
                                     }
                                     
 #ifdef __SWITCH__
+                                    if (!envHasNextLoad()) {
+                                        brls::Application::notify(t("Actualización descargada, pero este lanzador no permite reiniciar.", "Update downloaded, but this loader cannot restart it.", "Atualização baixada, mas este carregador não permite reiniciar."));
+                                        return;
+                                    }
                                     const std::string staged = updater_->stagedPath();
                                     const std::string target = updater_->targetPath();
-                                    const std::string arguments = "\"--finish-update\" \"" + target + "\"";
-                                    envSetNextLoad(staged.c_str(), arguments.c_str());
+                                    const std::string arguments = "\"" + staged + "\" \"--finish-update\" \"" + target + "\"";
+                                    Result nextRc = envSetNextLoad(staged.c_str(), arguments.c_str());
+                                    if (R_FAILED(nextRc)) {
+                                        brls::Application::notify(t("Error al preparar el reinicio de la actualización.", "Failed to prepare update restart.", "Erro ao preparar o reinício da atualização."));
+                                        return;
+                                    }
 #endif
                                     brls::Application::notify(t("Actualización descargada. Reiniciando...", "Update downloaded. Restarting...", "Atualização baixada. Reinicializando..."));
                                     brls::Application::quit();
