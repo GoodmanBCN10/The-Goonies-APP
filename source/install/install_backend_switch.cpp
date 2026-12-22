@@ -87,6 +87,25 @@ const char* targetName(InstallStorageTarget target) {
     return "sd";
 }
 
+Result invalidateApplicationControlCache(u64 appId) {
+    if (hosversionBefore(2, 0, 0))
+        return MAKERESULT(Module_Libnx, LibnxError_IncompatSysVer);
+    Service srv {};
+    Service* useSrv = nullptr;
+    if (hosversionAtLeast(3, 0, 0)) {
+        Result rc = nsGetApplicationManagerInterface(&srv);
+        if (R_FAILED(rc))
+            return rc;
+        useSrv = &srv;
+    } else {
+        useSrv = nsGetServiceSession_ApplicationManagerInterface();
+    }
+    const Result rc = serviceDispatchIn(useSrv, 405, appId);
+    if (hosversionAtLeast(3, 0, 0))
+        serviceClose(&srv);
+    return rc;
+}
+
 bool makeDirectories(const std::string& path) {
     char buffer[FS_MAX_PATH];
     if (path.empty() || path.size() >= sizeof(buffer))
@@ -1111,9 +1130,9 @@ public:
         if (key.type == NcmContentMetaType_Patch || key.version > 0) {
             nsextPushLaunchVersion(appId, key.version);
         }
-        Result cacheRc = nsextInvalidateApplicationControlCache(appId);
+        Result cacheRc = invalidateApplicationControlCache(appId);
         if (R_FAILED(cacheRc)) {
-            log_msg("[install] nsextInvalidateApplicationControlCache(%016llx) failed (0x%x)\n",
+            log_msg("[install] invalidateApplicationControlCache(%016llx) failed (0x%x)\n",
                     static_cast<unsigned long long>(appId), cacheRc);
         }
         applicationRecordTouched_ = true;
