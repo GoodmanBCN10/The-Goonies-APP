@@ -34,7 +34,7 @@
 #include "installer/installer_core.hpp"
 
 #ifndef THEGOONIES_VERSION
-#define THEGOONIES_VERSION "v3.0.6"
+#define THEGOONIES_VERSION "v3.0.7"
 #endif
 
 namespace goonies {

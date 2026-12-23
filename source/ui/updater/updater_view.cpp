@@ -324,10 +324,7 @@ void UpdaterView::PerformUpdate() {
             
             fs::remove(temp_zip, ec);
         } else {
-            fs::remove_all("sdmc:/switch_old", ec);
-            fs::rename("sdmc:/switch", "sdmc:/switch_old", ec);
-            
-            std::vector<std::string> keep_folders = {"Nintendo", "emuMMC", "bootloader", "goonies_update.zip", "System Volume Information", "firmware"};
+            std::vector<std::string> keep_folders = {"Nintendo", "emuMMC", "bootloader", "switch", "goonies_update.zip", "System Volume Information", "firmware"};
             
             DIR* dir = opendir("sdmc:/");
             if (dir) {

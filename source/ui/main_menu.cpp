@@ -28,7 +28,7 @@ namespace goonies {
 namespace {
 
 #ifndef THEGOONIES_VERSION
-#define THEGOONIES_VERSION "v3.0.6"
+#define THEGOONIES_VERSION "v3.0.7"
 #endif
 
 // Modern interactive row button for submenus with glowing focus borders

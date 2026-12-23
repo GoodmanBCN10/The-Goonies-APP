@@ -413,8 +413,15 @@ private:
             progressBar_->setProgress(progress);
 
             std::string meta = formatBytes(activeTask->completedBytes) + " / " + formatBytes(activeTask->totalBytes);
-            if (activeTask->status == DownloadStatus::Installing || activeTask->status == DownloadStatus::Committing) {
-                meta = "Paquete " + std::to_string(activeTask->packagesInstalled + 1) + " de " + std::to_string(activeTask->packageCount);
+            if (activeTask->isPort && !activeTask->error.empty() && activeTask->status == DownloadStatus::Downloading) {
+                meta = activeTask->error + "  ·  " + meta;
+            } else if (activeTask->status == DownloadStatus::Installing || activeTask->status == DownloadStatus::Committing) {
+                if (activeTask->isPort) {
+                    std::string stageLbl = activeTask->error.empty() ? "Extrayendo..." : activeTask->error;
+                    meta = stageLbl + " (" + std::to_string(activeTask->packagesInstalled) + " / " + std::to_string(activeTask->packageCount) + ")";
+                } else {
+                    meta = "Paquete " + std::to_string(activeTask->packagesInstalled + 1) + " de " + std::to_string(activeTask->packageCount);
+                }
             }
             char pctBuf[32];
             snprintf(pctBuf, sizeof(pctBuf), " (%.1f%%)", progress * 100.0f);

@@ -134,9 +134,18 @@ public:
 
         std::string meta = formatBytes(task.completedBytes) + " / " + formatBytes(task.totalBytes);
         if (installing) {
-            meta = "Instalando: Paquete " + std::to_string(task.packagesInstalled + 1) + " de " + std::to_string(task.packageCount);
+            if (task.isPort) {
+                std::string stageLbl = task.error.empty() ? "Extrayendo" : task.error;
+                meta = stageLbl + " · " + std::to_string(task.packagesInstalled) + " / " + std::to_string(task.packageCount) + " archivos";
+            } else {
+                meta = "Instalando: Paquete " + std::to_string(task.packagesInstalled + 1) + " de " + std::to_string(task.packageCount);
+            }
         } else if (task.status == DownloadStatus::Installed) {
-            meta = "Instalado con éxito · " + std::to_string(task.packagesInstalled) + " paquete(s)";
+            if (task.isPort) {
+                meta = t("Port instalado con éxito", "Port installed successfully", "Port instalado com sucesso");
+            } else {
+                meta = "Instalado con éxito · " + std::to_string(task.packagesInstalled) + " paquete(s)";
+            }
             percentLabel_->setText("100%");
         } else if (task.status == DownloadStatus::Completed) {
             meta = "Descarga completada · " + formatBytes(task.totalBytes);
