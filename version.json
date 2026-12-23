@@ -1,17 +1,17 @@
 {
-  "tag_name": "v3.0.6",
-  "name": "The Goonies APP v3.0.6",
+  "tag_name": "v3.0.7",
+  "name": "The Goonies APP v3.0.7",
   "draft": false,
   "prerelease": false,
-  "body": "The Goonies APP v3.0.6\n\n- Descarga de Ports acelerada hasta x6 mediante conexiones HTTP paralelas (`curl_multi`) en bloques `Range` de 4 MB, buffer TCP inicial de 1 MB y buffer de escritura de 8 MB en microSD.\n- Descompresión ZIP asíncrona de doble buffer (2 × 1 MB alineados a página con hilo escritor dedicado), buffer de lectura de 512 KB y caché de carpetas en FAT32.\n- Pipelining multiparte: descarga en segundo plano la siguiente parte (`P2`, `P3`...) con telemetría de velocidad y progreso en vivo mientras se extrae la parte actual.\n- Creación automática de forwarders NRO mejorada: lectura de icono JPEG y metadatos `NACP` incrustados en el `.nro` (`ASET`) con respaldo automático, evitando el error `0x0000B5F9`.",
+  "body": "The Goonies APP v3.0.7\n\n- Restaurado el comportamiento clásico de actualización de CFW/Firmware en Ajustes (como en v3.0.2/v3.0.4) para evitar errores de bloqueo al actualizar en caliente, protegiendo además la carpeta `switch/` y los ports ya instalados.",
   "assets": [
     {
       "name": "TheGooniesInstaller.nro",
-      "browser_download_url": "https://github.com/GoodmanBCN10/The-Goonies-APP/releases/download/v3.0.6/TheGooniesInstaller.nro"
+      "browser_download_url": "https://github.com/GoodmanBCN10/The-Goonies-APP/releases/download/v3.0.7/TheGooniesInstaller.nro"
     },
     {
       "name": "TheGooniesInstaller.nro.sha256",
-      "browser_download_url": "https://github.com/GoodmanBCN10/The-Goonies-APP/releases/download/v3.0.6/TheGooniesInstaller.nro.sha256"
+      "browser_download_url": "https://github.com/GoodmanBCN10/The-Goonies-APP/releases/download/v3.0.7/TheGooniesInstaller.nro.sha256"
     }
   ]
 }
